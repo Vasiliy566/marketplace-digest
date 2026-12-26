@@ -1,0 +1,10 @@
+services:
+  digest:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/app/data:ro
+      - ./state:/app/state
+    command: ["--input", "data/marketplace_sales.csv"]
