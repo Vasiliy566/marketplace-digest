@@ -1,11 +1,11 @@
-.PHONY: install lint typecheck test check dry-run run docker-build docker-run
+.PHONY: sync lint typecheck test check dry-run up down docker-build docker-run
 
-install:
+sync:
 	uv sync
 
 lint:
-	uv run ruff check src tests
 	uv run ruff format --check src tests
+	uv run ruff check src tests
 
 typecheck:
 	uv run mypy src tests
@@ -18,11 +18,14 @@ check: lint typecheck test
 dry-run:
 	uv run marketplace-digest --input data/marketplace_sales.csv --dry-run
 
-run:
-	uv run marketplace-digest --input data/marketplace_sales.csv
+up:
+	docker compose up -d postgres langfuse
+
+down:
+	docker compose down
 
 docker-build:
 	docker build -t marketplace-digest:latest .
 
 docker-run:
-	docker compose run --rm digest
+	docker run --rm marketplace-digest:latest --input data/marketplace_sales.csv --dry-run

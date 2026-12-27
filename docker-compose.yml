@@ -1,10 +1,57 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: digest
+      POSTGRES_PASSWORD: digest_dev_password
+      POSTGRES_DB: marketplace_digest
+    ports:
+      - "127.0.0.1:5439:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U digest -d marketplace_digest"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  langfuse:
+    image: langfuse/langfuse:2
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3030:3000"
+    environment:
+      DATABASE_URL: postgresql://digest:digest_dev_password@postgres:5432/marketplace_digest
+      NEXTAUTH_SECRET: local-dev-nextauth-secret-change-in-prod
+      SALT: local-dev-salt-change-in-prod
+      NEXTAUTH_URL: http://localhost:3030
+      TELEMETRY_ENABLED: "false"
+      LANGFUSE_INIT_ORG_ID: deepsync-demo-org
+      LANGFUSE_INIT_ORG_NAME: DeepSync Demo
+      LANGFUSE_INIT_PROJECT_ID: marketplace-digest-proj
+      LANGFUSE_INIT_PROJECT_NAME: Marketplace Digest
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-demo-public
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-demo-secret
+      LANGFUSE_INIT_USER_EMAIL: demo@deepsync.local
+      LANGFUSE_INIT_USER_NAME: Vasily Demo
+      LANGFUSE_INIT_USER_PASSWORD: DemoPassword123!
+
   digest:
     build: .
-    env_file:
-      - path: .env
-        required: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_DSN: postgresql://digest:digest_dev_password@postgres:5432/marketplace_digest
+      LANGFUSE_HOST: http://langfuse:3000
+      LANGFUSE_PUBLIC_KEY: pk-lf-demo-public
+      LANGFUSE_SECRET_KEY: sk-lf-demo-secret
     volumes:
       - ./data:/app/data:ro
-      - ./state:/app/state
-    command: ["--input", "data/marketplace_sales.csv"]
+      - ./prompts:/app/prompts:ro
+    command: ["--input", "data/marketplace_sales.csv", "--dry-run"]
+
+volumes:
+  pg_data:

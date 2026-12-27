@@ -8,33 +8,42 @@ on:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: digest
+          POSTGRES_PASSWORD: digest_ci_password
+          POSTGRES_DB: marketplace_digest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
-
       - name: Install uv
         uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
       - name: Set up Python 3.12
         run: uv python install 3.12
-
       - name: Install dependencies
-        run: uv sync
-
+        run: uv sync --frozen
       - name: Ruff lint & format check
         run: |
-          uv run ruff check src tests
           uv run ruff format --check src tests
-
+          uv run ruff check src tests
       - name: Mypy strict typecheck
         run: uv run mypy src tests
-
       - name: Pytest with coverage
         run: uv run pytest --cov=marketplace_digest --cov-report=term-missing
-
-      - name: Smoke dry-run on sample dataset
-        run: uv run marketplace-digest --input data/marketplace_sales.csv --dry-run
+      - name: Smoke run against real PostgreSQL (idempotency check)
+        env:
+          POSTGRES_DSN: postgresql://digest:digest_ci_password@localhost:5432/marketplace_digest
+        run: |
+          uv run marketplace-digest --input data/marketplace_sales.csv --dry-run
+          uv run marketplace-digest --input data/marketplace_sales.csv --dry-run
 
   docker:
     runs-on: ubuntu-latest

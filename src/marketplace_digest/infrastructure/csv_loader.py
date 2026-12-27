@@ -1,8 +1,8 @@
-"""Async CSV ingestion with strict Pydantic row validation."""
+"""Async CSV loader adapter with Pydantic boundary validation and SHA-256 hashing."""
 
 import asyncio
 import csv
-from collections.abc import Sequence
+import hashlib
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -10,16 +10,16 @@ from typing import Final
 
 from pydantic import ValidationError
 
-from marketplace_digest.domain import SalesRecord
-from marketplace_digest.errors import CsvIngestionError
+from marketplace_digest.domain.errors import CsvIngestionError
+from marketplace_digest.domain.models import SalesRecord
 
 REQUIRED_COLUMNS: Final[frozenset[str]] = frozenset(
-    {"date", "sku", "name", "orders", "revenue", "ad_spend", "stock"},
+    {"date", "sku", "name", "orders", "revenue", "ad_spend", "stock"}
 )
 
 
 def _parse_decimal(raw: str, field_name: str, row_num: int) -> Decimal:
-    cleaned = raw.strip().replace(" ", "").replace(",", ".")
+    cleaned = raw.strip().replace(",", ".").replace(" ", "")
     try:
         return Decimal(cleaned)
     except InvalidOperation as exc:
@@ -62,12 +62,14 @@ def _parse_row(row: dict[str, str | None], row_num: int) -> SalesRecord:
         raise CsvIngestionError(msg) from exc
 
 
-def _read_csv_sync(csv_path: Path) -> tuple[SalesRecord, ...]:
+def _read_csv_sync(csv_path: Path) -> tuple[tuple[SalesRecord, ...], str]:
     if not csv_path.is_file():
         msg = f"CSV file not found: {csv_path}"
         raise CsvIngestionError(msg)
 
     try:
+        raw_bytes = csv_path.read_bytes()
+        payload_hash = hashlib.sha256(raw_bytes).hexdigest()
         with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle)
             headers = set(reader.fieldnames or [])
@@ -86,23 +88,25 @@ def _read_csv_sync(csv_path: Path) -> tuple[SalesRecord, ...]:
         msg = f"CSV file contains no data rows: {csv_path}"
         raise CsvIngestionError(msg)
 
-    return records
+    return records, payload_hash
 
 
-async def load_sales_csv(csv_path: Path) -> tuple[SalesRecord, ...]:
-    """Read and validate marketplace sales records without blocking the event loop."""
-    return await asyncio.to_thread(_read_csv_sync, csv_path)
+class CsvSalesLoader:
+    """SalesLoaderPort adapter offloading blocking disk I/O to worker thread."""
+
+    async def load(self, source: Path) -> tuple[tuple[SalesRecord, ...], str]:
+        return await asyncio.to_thread(_read_csv_sync, source)
 
 
-def discover_csv_files(input_path: Path) -> Sequence[Path]:
-    """Resolve either a single CSV file or all CSV files inside a directory."""
+def discover_csv_files(input_path: Path) -> tuple[Path, ...]:
+    """Resolve either a single CSV file or all *.csv files in a directory."""
     if input_path.is_file():
         return (input_path,)
     if input_path.is_dir():
-        files = tuple(sorted(input_path.glob("*.csv")))
-        if not files:
+        found = tuple(sorted(input_path.glob("*.csv")))
+        if not found:
             msg = f"No CSV files found in directory: {input_path}"
             raise CsvIngestionError(msg)
-        return files
+        return found
     msg = f"Input path does not exist: {input_path}"
     raise CsvIngestionError(msg)
